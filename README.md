@@ -116,4 +116,6 @@ The archives contain adapters only. They require the corresponding merged ICL/Qw
 
 ## License
 
-This repository does not add a separate license to the upstream ICL, Qwen2-VL, RuscaRL, dataset, or pretrained-weight components. Each external component remains subject to its original license and usage terms.
+The original source code in this repository is released under the [Apache License 2.0](LICENSE).
+
+This license applies only to the original code contained in this repository. External ICL/RDE and RuscaRL code, datasets, base or pretrained models, and released adapter weights remain subject to their respective upstream licenses and usage terms.
