@@ -1,42 +1,64 @@
 # Dynamic Rubrics RL for ICL
 
-本项目探索在 ICL（Human-centered Interactive Learning）检索流程中加入一个结构化多模态策略：策略模型读取查询、候选图像和当前检索上下文，输出 JSON 格式的 `accept/reject` 决策及动态属性；接受候选时，将属性反馈重新注入查询，再交给冻结的 ICL-RDE 检索器。训练阶段用 GRPO 对比两种奖励：直接的检索结果奖励，以及同时衡量决策和属性选择的 dynamic-rubric reward。
+Research code for structured, multimodal interaction in **ICL (Human-centered Interactive Learning)**. The project adds a Qwen2-VL policy on top of the frozen ICL-RDE retriever. For each retrieved candidate, the policy returns a constrained JSON action: whether to accept the candidate and which visual attributes should be fed back into the query.
 
-仓库保留了数据准备、检索状态构建、门控检查、Continued-SFT、两条 GRPO 分支和评测脚本。由于强化学习训练链路复杂且时间有限，本阶段没有取得可报告的性能提升；代码主要用于复现实验设计、检查奖励信号并继续迭代。
+The central idea is to make interactive retrieval feedback explicit and trainable:
 
-## Contents
+```text
+query + retrieved candidates
+            |
+            v
+      Qwen2-VL policy
+            |
+   accept/reject + attributes
+            |
+            v
+  attribute-augmented query -> frozen ICL-RDE retriever
+```
 
-- `dynamic_rubrics_rl/`: 可安装的 Python 包和训练/评测逻辑
-- `scripts/`: 从数据准备到评测的 shell 入口
-- `tests/`: 不依赖 GPU 的单元测试
-- `pyproject.toml`: 基础依赖及 retrieval/training/test 可选依赖
+GRPO compares two training signals: an outcome-only reward based on retrieval results, and a dynamic-rubric reward that also evaluates the decision and attribute selection. This repository contains the implementation and reproducibility tooling for that comparison. The current release is intended for method inspection and further research; the available runs do not support a claim of consistent performance improvement.
 
-数据集、外部 ICL/RDE 与 RuscaRL 代码、模型权重和实验输出均不放入 Git。它们应通过本地路径或 Release 资产提供。
+## Repository Layout
 
-## Idea at a glance
+```text
+dynamic_rubrics_rl/     Core package: states, actions, rewards, training and evaluation
+scripts/                End-to-end shell entry points
+tests/                  CPU-friendly unit tests
+pyproject.toml          Installation and optional dependency groups
+```
 
-1. 冻结官方 ICL-RDE 作为候选检索器。
-2. 用 Qwen2-VL 结构化地产生候选接受决策和属性集合。
-3. 将属性反馈注入查询，形成可验证的多轮检索动作。
-4. 用 outcome-only 与 dynamic-rubric 两个 GRPO 分支做受控对照。
+Datasets, base models, external ICL/RDE and RuscaRL code, and generated outputs are intentionally kept outside the Git repository.
 
-## Setup
+## Installation
 
-需要 Python 3.10+，以及可访问的 Qwen2-VL、官方 ICL LoRA、ICL-RDE 检索器权重和 RuscaRL/VERL 环境。
+Python 3.10 or newer is required.
 
 ```bash
 pip install -e '.[retrieval,test]'
-# 训练时再安装：
+# Required only for Continued-SFT or GRPO training:
 pip install -e '.[training]'
 ```
 
-准备外部资源后，在仓库根目录运行：
+The full pipeline expects the following external resources:
+
+- RSTPReid images and annotations, plus the ICL RDA annotation archive;
+- a Qwen2-VL-7B-Instruct checkpoint with the official ICL adapter merged;
+- the official ICL-RDE code, `configs.yaml`, and a matching `best.pth` retriever checkpoint;
+- a local RuscaRL/VERL checkout for GRPO training.
+
+## Quick Start
+
+Prepare the dataset and deterministic attribute cache:
 
 ```bash
 python -m dynamic_rubrics_rl.prepare_data \
   --rstp-zip /path/to/RSTPReid.zip \
   --rda-zip /path/to/RDA_data.zip
+```
 
+Build training and validation states:
+
+```bash
 python -m dynamic_rubrics_rl.build_states \
   --dataset-root data/RSTPReid \
   --attribute-cache artifacts/attribute_cache.json \
@@ -45,27 +67,53 @@ python -m dynamic_rubrics_rl.build_states \
   --retriever-checkpoint /path/to/best.pth
 ```
 
-然后依次运行门控、（必要时）Continued-SFT、sanity 和两条 GRPO 分支：
+Run the format and reward gates before training:
 
 ```bash
-MODEL_PATH=/path/to/merged_model bash scripts/run_gates.sh
-MODEL_PATH=/path/to/merged_model RUSCARL_ROOT=/path/to/RuscaRL-main \
-  bash scripts/run_grpo.sh outcome
-MODEL_PATH=/path/to/merged_model RUSCARL_ROOT=/path/to/RuscaRL-main \
-  bash scripts/run_grpo.sh rubric
+MODEL_PATH=/path/to/merged_icl_model bash scripts/run_gates.sh
 ```
 
-完整参数可查看各 Python 入口的 `--help` 和 shell 脚本顶部配置。运行基础测试：
+Run either controlled GRPO branch:
+
+```bash
+MODEL_PATH=/path/to/merged_icl_model \
+RUSCARL_ROOT=/path/to/RuscaRL-main \
+bash scripts/run_grpo.sh outcome
+
+MODEL_PATH=/path/to/merged_icl_model \
+RUSCARL_ROOT=/path/to/RuscaRL-main \
+bash scripts/run_grpo.sh rubric
+```
+
+For evaluation, set `POLICY_LORA` to an adapter directory when evaluating a trained policy:
+
+```bash
+DATASET_ROOT=data/RSTPReid \
+RETRIEVER_CONFIG=/path/to/configs.yaml \
+RETRIEVER_CHECKPOINT=/path/to/best.pth \
+POLICY_MODEL=/path/to/merged_icl_model \
+POLICY_LORA=/path/to/adapter \
+POLICY_NAME=rubric \
+bash scripts/run_evaluation.sh
+```
+
+Run the lightweight test suite with:
 
 ```bash
 PYTHONPATH=. python -m unittest discover -s tests -v
 bash -n scripts/*.sh
 ```
 
-## Weights
+## Release Adapters
 
-大文件权重不进入普通提交。经过验证的 adapter/checkpoint 可作为 GitHub Release asset 上传，并在 Release 说明中注明：基座模型版本、训练分支、配置文件哈希、数据/状态 manifest 哈希和推理方式。
+The [v0.1.0 release](https://github.com/rentianyu0415/ICL/releases/tag/v0.1.0) provides three PEFT adapter archives:
+
+- `continued-sft-adapter.tar.gz`: Continued-SFT initialization adapter;
+- `outcome-grpo-adapter-experimental.tar.gz`: outcome-only GRPO adapter;
+- `rubric-grpo-adapter-experimental.tar.gz`: dynamic-rubric GRPO adapter.
+
+The archives contain adapters only. They require the corresponding merged ICL/Qwen2-VL base model and do not include the dataset or ICL-RDE retriever checkpoint.
 
 ## License
 
-本仓库代码暂未单独声明许可证；其中使用的 ICL、Qwen2-VL、RuscaRL、数据集及预训练权重分别遵循其原始项目和数据提供方的许可条款。
+This repository does not add a separate license to the upstream ICL, Qwen2-VL, RuscaRL, dataset, or pretrained-weight components. Each external component remains subject to its original license and usage terms.
