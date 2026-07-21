@@ -1,0 +1,24 @@
+artifacts/
+data/
+outputs/
+artifacts
+outputs
+*.egg-info/
+*.log
+*.zip
+*.pdf
+*.pth
+*.pt
+*.safetensors
+*.pyc
+__pycache__/
+.pytest_cache/
+.aris/
+
+# Local planning and experiment notes are kept outside the public code snapshot.
+CODE_REVIEW.md
+ENVIRONMENT.md
+EXPERIMENT_RESULTS.md
+MANIFEST.md
+RESEARCH_CONTRACT.md
+STAGE_RESEARCH_REPORT*.md
